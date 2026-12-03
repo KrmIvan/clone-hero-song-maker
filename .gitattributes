@@ -1,0 +1,4 @@
+# Los .bat deben llegar a Windows con CRLF tal cual (sin conversión).
+*.bat -text
+*.ico binary
+*.png binary
