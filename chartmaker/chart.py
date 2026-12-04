@@ -131,20 +131,20 @@ def write_chart(path: Path, meta: ChartMeta, tempo: TempoMap, time_sigs: list[tu
         a(f'  {tick} = E "section {_q(name)}"')
     a("}")
     for diff in DIFFICULTIES:
-        tr = tracks.get(diff)
-        if tr is None or not tr.notes:
+        track = tracks.get(diff)
+        if track is None or not track.notes:
             continue
         rows: list[tuple[int, int, str]] = []
-        for n in tr.notes:
+        for n in track.notes:
             for f in sorted(set(n.frets)):
                 rows.append((n.tick, 0, f"N {f} {n.length}"))
             if n.tap:
                 rows.append((n.tick, 0, f"N {TAP} 0"))
             elif n.force:
                 rows.append((n.tick, 0, f"N {FORCE} 0"))
-        for tick, length in tr.star_power:
+        for tick, length in track.star_power:
             rows.append((tick, 1, f"S 2 {length}"))
-        for tick, text in tr.events:
+        for tick, text in track.events:
             rows.append((tick, 2, f"E {text}"))
         a(f"[{diff}Single]")
         a("{")

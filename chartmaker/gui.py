@@ -7,7 +7,7 @@ import sys
 import traceback
 from pathlib import Path
 
-from PySide6.QtCore import QSettings, Qt, QThread, QTimer, QUrl, Signal
+from PySide6.QtCore import QLibraryInfo, QSettings, Qt, QThread, QTimer, QTranslator, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QIcon
 from PySide6.QtWidgets import (
     QApplication, QButtonGroup, QCheckBox, QComboBox, QFileDialog, QFrame, QGridLayout, QHBoxLayout,
@@ -15,7 +15,8 @@ from PySide6.QtWidgets import (
     QSizePolicy, QVBoxLayout, QWidget,
 )
 
-from . import media
+from . import i18n, media
+from .i18n import tr
 from .pipeline import Cancelled, Options, generate
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -91,7 +92,7 @@ class GenerateWorker(QThread):
             self.finished_ok.emit(res)
         except Exception as e:  # mostrar el error al usuario sin cerrar la app
             if self._cancel or isinstance(e, Cancelled):
-                self.failed.emit("Cancelado.")
+                self.failed.emit(tr("Cancelado."))
                 return
             traceback.print_exc()
             self.failed.emit(friendly_error(e))
@@ -133,13 +134,13 @@ def friendly_error(e: Exception) -> str:
     msg = str(e)
     low = msg.lower()
     if "unsupported url" in low or "is not a valid url" in low:
-        return "El enlace no es válido. Pega un enlace de YouTube (youtube.com o youtu.be)."
+        return tr("El enlace no es válido. Pega un enlace de YouTube (youtube.com o youtu.be).")
     if "video unavailable" in low or "private video" in low:
-        return "El vídeo no está disponible (privado o eliminado)."
+        return tr("El vídeo no está disponible (privado o eliminado).")
     if "sign in to confirm" in low:
-        return "YouTube pide verificación. Actualiza la app (ejecuta instalar.bat otra vez) o usa un archivo de audio."
+        return tr("YouTube pide verificación. Actualiza la app (ejecuta instalar.bat otra vez) o usa un archivo de audio.")
     if "urlopen error" in low or "getaddrinfo" in low or "network" in low:
-        return "No hay conexión a internet o YouTube no responde."
+        return tr("No hay conexión a internet o YouTube no responde.")
     return msg or e.__class__.__name__
 
 
@@ -170,19 +171,44 @@ class MainWindow(QMainWindow):
         self.info_worker: InfoWorker | None = None
         self.last_folder: Path | None = None
         self._filled_from = ""
+        self._last_info = None  # (info, origen) de la última búsqueda, para rehacer la pista al cambiar de idioma
+        self.bg_group: QButtonGroup | None = None
+        self._info_timer = QTimer(self)
+        self._info_timer.setSingleShot(True)
+        self._info_timer.timeout.connect(self.fetch_info)
+        self.ai_state: tuple[bool, str] | None = None  # (disponible, dispositivo) cuando se sepa
+        self._auto_fields: dict[str, str] = {}
+        self._build_page()
+        self.load_settings()
+        self.update_mode_widgets()
+        self.ai_probe = AIProbe()
+        self.ai_probe.done.connect(self.on_ai_probe)
+        self.ai_probe.start()
 
+    def _build_page(self):
+        """Crea todos los controles con el idioma actual (se vuelve a llamar al cambiar de idioma)."""
         page = QWidget()
         page.setObjectName("page")
         root = QVBoxLayout(page)
         root.setContentsMargins(22, 18, 22, 18)
         root.setSpacing(14)
 
+        head = QHBoxLayout()
         title = QLabel("🎸 Clone Hero Song Maker")
         title.setObjectName("title")
-        sub = QLabel("Pega un enlace de YouTube o arrastra un audio. La app crea la canción lista para tocar.")
+        head.addWidget(title, 1)
+        head.addWidget(QLabel("🌐"))
+        self.lang_combo = QComboBox()
+        for code, name in i18n.LANGUAGES.items():
+            self.lang_combo.addItem(name, code)
+        self.lang_combo.setCurrentIndex(max(0, self.lang_combo.findData(i18n.get_language())))
+        self.lang_combo.setToolTip(tr("Idioma") + " / Language")
+        self.lang_combo.currentIndexChanged.connect(self.on_language_changed)
+        head.addWidget(self.lang_combo)
+        sub = QLabel(tr("Pega un enlace de YouTube o arrastra un audio. La app crea la canción lista para tocar."))
         sub.setObjectName("subtitle")
         sub.setWordWrap(True)
-        root.addWidget(title)
+        root.addLayout(head)
         root.addWidget(sub)
 
         root.addWidget(self._build_source())
@@ -191,7 +217,7 @@ class MainWindow(QMainWindow):
         root.addWidget(self._build_background())
         root.addWidget(self._build_output())
 
-        self.go = QPushButton("Crear canción")
+        self.go = QPushButton(tr("Crear canción"))
         self.go.setObjectName("primary")
         self.go.setCursor(Qt.PointingHandCursor)
         self.go.clicked.connect(self.start)
@@ -205,10 +231,10 @@ class MainWindow(QMainWindow):
         self.status = QLabel("")
         self.status.setWordWrap(True)
         self.status.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
-        self.cancel_btn = QPushButton("Cancelar")
+        self.cancel_btn = QPushButton(tr("Cancelar"))
         self.cancel_btn.setVisible(False)
         self.cancel_btn.clicked.connect(self.cancel)
-        self.open_btn = QPushButton("📂 Abrir carpeta")
+        self.open_btn = QPushButton(tr("📂 Abrir carpeta"))
         self.open_btn.setVisible(False)
         self.open_btn.clicked.connect(self.open_folder)
         row.addWidget(self.status, 1)
@@ -221,28 +247,39 @@ class MainWindow(QMainWindow):
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.NoFrame)
         scroll.setWidget(page)
-        self.setCentralWidget(scroll)
+        self.setCentralWidget(scroll)  # sustituye (y borra) la página anterior si la había
 
-        self._info_timer = QTimer(self)
-        self._info_timer.setSingleShot(True)
-        self._info_timer.timeout.connect(self.fetch_info)
-        self.ai_state: tuple[bool, str] | None = None  # (disponible, dispositivo) cuando se sepa
-        self._auto_fields: dict[str, str] = {}
+    def on_language_changed(self, _index: int):
+        code = self.lang_combo.currentData()
+        if code != i18n.get_language():
+            # Se rehace la ventana fuera de la señal: el desplegable que la emite se va a borrar.
+            QTimer.singleShot(0, lambda: self.switch_language(code))
+
+    def switch_language(self, code: str):
+        keep = {name: getattr(self, name).text() for name in
+                ("source", "f_title", "f_artist", "f_album", "f_year", "f_genre", "bg_file", "cover_file", "out_dir")}
+        self.save_settings()
+        self.settings.setValue("lang", code)
+        i18n.set_language(code)
+        install_qt_translation(code)
+        self._build_page()
         self.load_settings()
+        for name, value in keep.items():
+            getattr(self, name).setText(value)
         self.update_mode_widgets()
-        self.ai_probe = AIProbe()
-        self.ai_probe.done.connect(self.on_ai_probe)
-        self.ai_probe.start()
+        if self._last_info and self._last_info[1] == self.source.text().strip().strip('"'):
+            self.on_info(*self._last_info)
+        self.open_btn.setVisible(self.last_folder is not None)
 
     # ---------------------------------------------------------- secciones
     def _build_source(self) -> Card:
-        c = Card("1 · Canción")
+        c = Card(tr("1 · Canción"))
         row = QHBoxLayout()
         self.source = QLineEdit()
         self.source.setObjectName("source")
-        self.source.setPlaceholderText("https://www.youtube.com/watch?v=…   o   arrastra aquí un .mp3")
+        self.source.setPlaceholderText(tr("https://www.youtube.com/watch?v=…   o   arrastra aquí un .mp3"))
         self.source.textChanged.connect(self.on_source_changed)
-        browse = QPushButton("Elegir archivo…")
+        browse = QPushButton(tr("Elegir archivo…"))
         browse.clicked.connect(self.browse_audio)
         row.addWidget(self.source, 1)
         row.addWidget(browse)
@@ -255,24 +292,24 @@ class MainWindow(QMainWindow):
         g.setHorizontalSpacing(10)
         self.f_title, self.f_artist = QLineEdit(), QLineEdit()
         self.f_album, self.f_year, self.f_genre = QLineEdit(), QLineEdit(), QLineEdit()
-        self.f_title.setPlaceholderText("Se rellena solo")
-        self.f_artist.setPlaceholderText("Se rellena solo")
+        self.f_title.setPlaceholderText(tr("Se rellena solo"))
+        self.f_artist.setPlaceholderText(tr("Se rellena solo"))
         self.f_genre.setPlaceholderText("rock")
         self.f_year.setMaximumWidth(90)
         swap = QPushButton("⇄")
-        swap.setToolTip("Intercambiar título y artista")
+        swap.setToolTip(tr("Intercambiar título y artista"))
         swap.setFixedWidth(40)
         swap.clicked.connect(lambda: self._swap())
-        for col, (lab, w) in enumerate([("Título", self.f_title), ("Artista", self.f_artist)]):
+        for col, (lab, w) in enumerate([(tr("Título"), self.f_title), (tr("Artista"), self.f_artist)]):
             g.addWidget(QLabel(lab), 0, col * 2)
             g.addWidget(w, 0, col * 2 + 1)
         g.addWidget(swap, 0, 4)
-        g.addWidget(QLabel("Álbum"), 1, 0)
+        g.addWidget(QLabel(tr("Álbum")), 1, 0)
         g.addWidget(self.f_album, 1, 1)
         h = QHBoxLayout()
-        h.addWidget(QLabel("Año"))
+        h.addWidget(QLabel(tr("Año")))
         h.addWidget(self.f_year)
-        h.addWidget(QLabel("Género"))
+        h.addWidget(QLabel(tr("Género")))
         h.addWidget(self.f_genre)
         g.addLayout(h, 1, 2, 1, 3)
         c.lay.addLayout(g)
@@ -284,11 +321,11 @@ class MainWindow(QMainWindow):
         self.f_artist.setText(a)
 
     def _build_difficulty(self) -> Card:
-        c = Card("2 · Dificultades")
+        c = Card(tr("2 · Dificultades"))
         row = QHBoxLayout()
         self.diff_boxes: dict[str, QCheckBox] = {}
         for key, label, color in DIFFS:
-            cb = QCheckBox(label)
+            cb = QCheckBox(tr(label))
             cb.setObjectName("diff")
             cb.setStyleSheet(f"QCheckBox#diff:checked {{ color: {color}; border: 1px solid {color}; }}")
             cb.setChecked(True)
@@ -297,11 +334,11 @@ class MainWindow(QMainWindow):
         row.addStretch(1)
         c.lay.addLayout(row)
         row2 = QHBoxLayout()
-        row2.addWidget(QLabel("Cantidad de notas:"))
+        row2.addWidget(QLabel(tr("Cantidad de notas:")))
         self.density = QComboBox()
-        self.density.addItem("Relajada (menos notas, más fácil)", "relajada")
-        self.density.addItem("Normal (recomendado)", "normal")
-        self.density.addItem("Intensa (todas las notas detectadas)", "intensa")
+        self.density.addItem(tr("Relajada (menos notas, más fácil)"), "relajada")
+        self.density.addItem(tr("Normal (recomendado)"), "normal")
+        self.density.addItem(tr("Intensa (todas las notas detectadas)"), "intensa")
         self.density.setCurrentIndex(1)
         row2.addWidget(self.density)
         row2.addStretch(1)
@@ -309,26 +346,26 @@ class MainWindow(QMainWindow):
         return c
 
     def _build_extras(self) -> Card:
-        c = Card("3 · Extras")
+        c = Card(tr("3 · Extras"))
         g = QGridLayout()
-        self.cb_sp = QCheckBox("⭐ Star Power")
-        self.cb_sections = QCheckBox("📍 Secciones (Intro, Estribillo…)")
-        self.cb_sustain = QCheckBox("〰 Notas largas (sustains)")
-        self.cb_hopo = QCheckBox("⚡ HOPOs (notas rápidas sin rasguear)")
-        self.cb_chords = QCheckBox("🎶 Acordes")
-        self.cb_solos = QCheckBox("🔥 Marcar solos de guitarra")
-        self.cb_open = QCheckBox("⬜ Notas abiertas (graves repetidos)")
-        self.cb_tap = QCheckBox("👆 Tapping en partes muy rápidas")
+        self.cb_sp = QCheckBox(tr("⭐ Star Power"))
+        self.cb_sections = QCheckBox(tr("📍 Secciones (Intro, Estribillo…)"))
+        self.cb_sustain = QCheckBox(tr("〰 Notas largas (sustains)"))
+        self.cb_hopo = QCheckBox(tr("⚡ HOPOs (notas rápidas sin rasguear)"))
+        self.cb_chords = QCheckBox(tr("🎶 Acordes"))
+        self.cb_solos = QCheckBox(tr("🔥 Marcar solos de guitarra"))
+        self.cb_open = QCheckBox(tr("⬜ Notas abiertas (graves repetidos)"))
+        self.cb_tap = QCheckBox(tr("👆 Tapping en partes muy rápidas"))
         tips = {
-            self.cb_sp: "Frases brillantes que cargan el Star Power cada ~8-12 compases.",
-            self.cb_sections: "Nombres de sección para el modo práctica de Clone Hero.",
-            self.cb_sustain: "Notas largas cuando el sonido se mantiene.",
-            self.cb_hopo: "Las notas muy seguidas se tocan sin rasguear (comportamiento normal de Clone Hero).\n"
-                          "Desmárcalo para que todas las notas se rasgueen.",
-            self.cb_chords: "Acordes de 2-3 trastes en los golpes fuertes.",
-            self.cb_solos: "Detecta solos (partes sin voz con mucha guitarra). Requiere el modo preciso con IA.",
-            self.cb_open: "Usa la nota abierta (barra morada) para los graves repetidos.",
-            self.cb_tap: "Rachas muy rápidas de notas como tapping.",
+            self.cb_sp: tr("Frases brillantes que cargan el Star Power cada ~8-12 compases."),
+            self.cb_sections: tr("Nombres de sección para el modo práctica de Clone Hero."),
+            self.cb_sustain: tr("Notas largas cuando el sonido se mantiene."),
+            self.cb_hopo: tr("Las notas muy seguidas se tocan sin rasguear (comportamiento normal de Clone Hero).\n"
+                             "Desmárcalo para que todas las notas se rasgueen."),
+            self.cb_chords: tr("Acordes de 2-3 trastes en los golpes fuertes."),
+            self.cb_solos: tr("Detecta solos (partes sin voz con mucha guitarra). Requiere el modo preciso con IA."),
+            self.cb_open: tr("Usa la nota abierta (barra morada) para los graves repetidos."),
+            self.cb_tap: tr("Rachas muy rápidas de notas como tapping."),
         }
         for i, (cb, default) in enumerate([(self.cb_sp, True), (self.cb_sections, True), (self.cb_sustain, True),
                                            (self.cb_hopo, True), (self.cb_chords, True), (self.cb_solos, True),
@@ -342,7 +379,7 @@ class MainWindow(QMainWindow):
         line.setFrameShape(QFrame.HLine)
         line.setStyleSheet("color: #2c2840;")
         c.lay.addWidget(line)
-        self.cb_precise = QCheckBox("🤖 Modo preciso con IA: separa la guitarra del resto antes de crear las notas")
+        self.cb_precise = QCheckBox(tr("🤖 Modo preciso con IA: separa la guitarra del resto antes de crear las notas"))
         self.cb_precise.setStyleSheet("font-weight: 700;")
         self.cb_precise.toggled.connect(self.update_mode_widgets)
         c.lay.addWidget(self.cb_precise)
@@ -353,12 +390,14 @@ class MainWindow(QMainWindow):
         return c
 
     def _build_background(self) -> Card:
-        c = Card("4 · Fondo y portada")
+        c = Card(tr("4 · Fondo y portada"))
         row = QHBoxLayout()
+        if self.bg_group is not None:
+            self.bg_group.deleteLater()
         self.bg_group = QButtonGroup(self)
-        self.rb_none = QRadioButton("Sin fondo")
-        self.rb_yt = QRadioButton("Vídeo de YouTube")
-        self.rb_file = QRadioButton("Imagen o vídeo propio")
+        self.rb_none = QRadioButton(tr("Sin fondo"))
+        self.rb_yt = QRadioButton(tr("Vídeo de YouTube"))
+        self.rb_file = QRadioButton(tr("Imagen o vídeo propio"))
         for i, rb in enumerate([self.rb_none, self.rb_yt, self.rb_file]):
             self.bg_group.addButton(rb, i)
             row.addWidget(rb)
@@ -367,8 +406,8 @@ class MainWindow(QMainWindow):
         c.lay.addLayout(row)
         row2 = QHBoxLayout()
         self.bg_file = QLineEdit()
-        self.bg_file.setPlaceholderText("Imagen (.jpg/.png) o vídeo (.mp4/.webm…) para el fondo")
-        bgb = QPushButton("Elegir…")
+        self.bg_file.setPlaceholderText(tr("Imagen (.jpg/.png) o vídeo (.mp4/.webm…) para el fondo"))
+        bgb = QPushButton(tr("Elegir…"))
         bgb.clicked.connect(self.browse_bg)
         row2.addWidget(self.bg_file, 1)
         row2.addWidget(bgb)
@@ -377,10 +416,10 @@ class MainWindow(QMainWindow):
         self.bg_file_row = (self.bg_file, bgb)
 
         row3 = QHBoxLayout()
-        row3.addWidget(QLabel("Portada:"))
+        row3.addWidget(QLabel(tr("Portada:")))
         self.cover_file = QLineEdit()
-        self.cover_file.setPlaceholderText("Automática (miniatura de YouTube o carátula del mp3)")
-        cb = QPushButton("Elegir imagen…")
+        self.cover_file.setPlaceholderText(tr("Automática (miniatura de YouTube o carátula del mp3)"))
+        cb = QPushButton(tr("Elegir imagen…"))
         cb.clicked.connect(self.browse_cover)
         row3.addWidget(self.cover_file, 1)
         row3.addWidget(cb)
@@ -388,15 +427,15 @@ class MainWindow(QMainWindow):
         return c
 
     def _build_output(self) -> Card:
-        c = Card("5 · Guardar en")
+        c = Card(tr("5 · Guardar en"))
         row = QHBoxLayout()
         self.out_dir = QLineEdit()
-        b = QPushButton("Cambiar…")
+        b = QPushButton(tr("Cambiar…"))
         b.clicked.connect(self.browse_out)
         row.addWidget(self.out_dir, 1)
         row.addWidget(b)
         c.lay.addLayout(row)
-        hint = QLabel("Elige la carpeta «Songs» de Clone Hero. Después, en Clone Hero: Ajustes → Escanear canciones.")
+        hint = QLabel(tr("Elige la carpeta «Songs» de Clone Hero. Después, en Clone Hero: Ajustes → Escanear canciones."))
         hint.setObjectName("hint")
         hint.setWordWrap(True)
         c.lay.addWidget(hint)
@@ -419,18 +458,18 @@ class MainWindow(QMainWindow):
         self.cb_solos.setEnabled(precise)
         if precise:
             if self.ai_state is None:
-                self.precise_hint.setText("Comprobando la IA y la tarjeta gráfica…")
+                self.precise_hint.setText(tr("Comprobando la IA y la tarjeta gráfica…"))
             elif self.ai_state[0]:
                 dev = self.ai_state[1]
                 fast = dev.startswith("GPU")
                 self.precise_hint.setText(
-                    f"Usará {dev}. " + ("Tarda unos segundos por canción." if fast else
-                                        "Sin GPU tarda varios minutos por canción.")
-                    + " Las notas siguen solo a la guitarra (no a la voz ni a la batería).")
+                    tr("Usará {dev}. ", dev=dev) + (tr("Tarda unos segundos por canción.") if fast else
+                                                    tr("Sin GPU tarda varios minutos por canción."))
+                    + tr(" Las notas siguen solo a la guitarra (no a la voz ni a la batería)."))
             else:
-                self.precise_hint.setText("⚠ No está instalado el componente de IA. Ejecuta instalar.bat de nuevo.")
+                self.precise_hint.setText(tr("⚠ No está instalado el componente de IA. Ejecuta instalar.bat de nuevo."))
         else:
-            self.precise_hint.setText("Desactivado: más rápido (segundos). Las notas siguen el ritmo de toda la canción.")
+            self.precise_hint.setText(tr("Desactivado: más rápido (segundos). Las notas siguen el ritmo de toda la canción."))
 
     def on_source_changed(self, text: str):
         self.update_mode_widgets()
@@ -439,13 +478,13 @@ class MainWindow(QMainWindow):
             self.source_hint.setText("")
             return
         if media.is_url(text):
-            self.source_hint.setText("🔗 Enlace detectado. Buscando información…")
+            self.source_hint.setText(tr("🔗 Enlace detectado. Buscando información…"))
             self._info_timer.start(700)
         elif Path(text).is_file():
-            self.source_hint.setText(f"🎵 Archivo: {Path(text).name}")
+            self.source_hint.setText(tr("🎵 Archivo: {name}", name=Path(text).name))
             self._info_timer.start(100)
         else:
-            self.source_hint.setText("Escribe un enlace (https://…) o elige un archivo de audio.")
+            self.source_hint.setText(tr("Escribe un enlace (https://…) o elige un archivo de audio."))
 
     def fetch_info(self):
         src = self.source.text().strip().strip('"')
@@ -462,9 +501,10 @@ class MainWindow(QMainWindow):
             return
         if info is None:
             if media.is_url(src):
-                self.source_hint.setText("⚠ No se pudo leer el enlace. Comprueba que es un vídeo de YouTube.")
+                self.source_hint.setText(tr("⚠ No se pudo leer el enlace. Comprueba que es un vídeo de YouTube."))
             return
         self._filled_from = src
+        self._last_info = (info, src)
         for key, widget, value in (("title", self.f_title, info.title), ("artist", self.f_artist, info.artist),
                                    ("album", self.f_album, info.album), ("year", self.f_year, info.year),
                                    ("genre", self.f_genre, info.genre)):
@@ -474,29 +514,29 @@ class MainWindow(QMainWindow):
                 self._auto_fields[key] = value
         dur = f" — {int(info.duration // 60)}:{int(info.duration % 60):02d}" if info.duration else ""
         kind = "🔗 YouTube" if media.is_url(src) else f"🎵 {Path(src).name}"
-        self.source_hint.setText(f"{kind}{dur}  ·  revisa título y artista (⇄ si están al revés)")
+        self.source_hint.setText(f"{kind}{dur}  ·  " + tr("revisa título y artista (⇄ si están al revés)"))
 
     def browse_audio(self):
-        f, _ = QFileDialog.getOpenFileName(self, "Elegir audio", self.settings.value("last_audio_dir", str(Path.home())),
-                                           "Audio/Vídeo (*.mp3 *.wav *.ogg *.opus *.flac *.m4a *.aac *.webm *.mp4 *.mkv);;Todos (*)")
+        f, _ = QFileDialog.getOpenFileName(self, tr("Elegir audio"), self.settings.value("last_audio_dir", str(Path.home())),
+                                           tr("Audio/Vídeo") + " (*.mp3 *.wav *.ogg *.opus *.flac *.m4a *.aac *.webm *.mp4 *.mkv);;" + tr("Todos") + " (*)")
         if f:
             self.settings.setValue("last_audio_dir", str(Path(f).parent))
             self.source.setText(f)
 
     def browse_bg(self):
-        f, _ = QFileDialog.getOpenFileName(self, "Elegir fondo", str(Path.home()),
-                                           "Imagen o vídeo (*.png *.jpg *.jpeg *.webp *.mp4 *.webm *.mkv *.avi *.mov);;Todos (*)")
+        f, _ = QFileDialog.getOpenFileName(self, tr("Elegir fondo"), str(Path.home()),
+                                           tr("Imagen o vídeo") + " (*.png *.jpg *.jpeg *.webp *.mp4 *.webm *.mkv *.avi *.mov);;" + tr("Todos") + " (*)")
         if f:
             self.bg_file.setText(f)
             self.rb_file.setChecked(True)
 
     def browse_cover(self):
-        f, _ = QFileDialog.getOpenFileName(self, "Elegir portada", str(Path.home()), "Imagen (*.png *.jpg *.jpeg *.webp)")
+        f, _ = QFileDialog.getOpenFileName(self, tr("Elegir portada"), str(Path.home()), tr("Imagen") + " (*.png *.jpg *.jpeg *.webp)")
         if f:
             self.cover_file.setText(f)
 
     def browse_out(self):
-        d = QFileDialog.getExistingDirectory(self, "Carpeta Songs de Clone Hero", self.out_dir.text() or str(Path.home()))
+        d = QFileDialog.getExistingDirectory(self, tr("Carpeta Songs de Clone Hero"), self.out_dir.text() or str(Path.home()))
         if d:
             self.out_dir.setText(d)
 
@@ -521,18 +561,18 @@ class MainWindow(QMainWindow):
     def collect(self) -> Options | None:
         src = self.source.text().strip().strip('"')
         if not src:
-            QMessageBox.information(self, "Falta la canción", "Pega un enlace de YouTube o elige un archivo de audio.")
+            QMessageBox.information(self, tr("Falta la canción"), tr("Pega un enlace de YouTube o elige un archivo de audio."))
             return None
         if not media.is_url(src) and not Path(src).is_file():
-            QMessageBox.warning(self, "No encontrado", "No encuentro ese archivo. Elige uno con «Elegir archivo…».")
+            QMessageBox.warning(self, tr("No encontrado"), tr("No encuentro ese archivo. Elige uno con «Elegir archivo…»."))
             return None
         diffs = [k for k, cb in self.diff_boxes.items() if cb.isChecked()]
         if not diffs:
-            QMessageBox.information(self, "Dificultades", "Marca al menos una dificultad.")
+            QMessageBox.information(self, tr("Dificultades"), tr("Marca al menos una dificultad."))
             return None
         bg = ["none", "youtube", "file"][self.bg_group.checkedId()]
         if bg == "file" and not Path(self.bg_file.text().strip()).is_file():
-            QMessageBox.information(self, "Fondo", "Elige la imagen o el vídeo de fondo, o marca «Sin fondo».")
+            QMessageBox.information(self, tr("Fondo"), tr("Elige la imagen o el vídeo de fondo, o marca «Sin fondo»."))
             return None
         out = self.out_dir.text().strip() or default_songs_dir()
         return Options(
@@ -551,7 +591,8 @@ class MainWindow(QMainWindow):
             return
         self.save_settings()
         self.go.setEnabled(False)
-        self.go.setText("Creando…")
+        self.lang_combo.setEnabled(False)
+        self.go.setText(tr("Creando…"))
         self.progress.setVisible(True)
         self.progress.setValue(0)
         self.cancel_btn.setVisible(True)
@@ -567,7 +608,7 @@ class MainWindow(QMainWindow):
     def cancel(self):
         if self.worker:
             self.worker.cancel()
-            self.status.setText("Cancelando…")
+            self.status.setText(tr("Cancelando…"))
 
     def on_progress(self, f: float, msg: str):
         self.progress.setValue(int(f * 1000))
@@ -575,14 +616,16 @@ class MainWindow(QMainWindow):
 
     def _reset_buttons(self):
         self.go.setEnabled(True)
-        self.go.setText("Crear canción")
+        self.lang_combo.setEnabled(True)
+        self.go.setText(tr("Crear canción"))
         self.cancel_btn.setVisible(False)
 
     def on_done(self, res):
         self._reset_buttons()
         self.last_folder = res.folder
-        counts = " · ".join(f"{dict((k, l) for k, l, _ in DIFFS)[d]}: {n}" for d, n in res.notes_per_diff.items())
-        txt = (f"✅ ¡Lista! «{res.folder.name}»  ({res.seconds:.0f} s)\n"
+        names = {k: tr(lab) for k, lab, _ in DIFFS}
+        counts = " · ".join(f"{names[d]}: {n}" for d, n in res.notes_per_diff.items())
+        txt = (tr("✅ ¡Lista! «{name}»  ({secs} s)", name=res.folder.name, secs=f"{res.seconds:.0f}") + "\n"
                f"Tempo {res.bpm:.1f} BPM · {counts}")
         if res.warnings:
             txt += "\n⚠ " + " ".join(res.warnings)
@@ -628,8 +671,8 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, e):
         if self.worker and self.worker.isRunning():
-            r = QMessageBox.question(self, "Creando canción",
-                                     "Todavía se está creando una canción. ¿Cancelarla y salir?")
+            r = QMessageBox.question(self, tr("Creando canción"),
+                                     tr("Todavía se está creando una canción. ¿Cancelarla y salir?"))
             if r != QMessageBox.Yes:
                 e.ignore()
                 return
@@ -639,6 +682,31 @@ class MainWindow(QMainWindow):
                 os._exit(0)  # ffmpeg/IA no se pueden interrumpir al instante
         self.save_settings()
         super().closeEvent(e)
+        # Si al cerrar aún se está comprobando la IA o leyendo un enlace, Qt abortaría al destruir
+        # esos hilos: se sale directamente (no tienen nada pendiente de guardar).
+        for t in (self.ai_probe, self.info_worker):
+            try:
+                if t is not None and t.isRunning():
+                    os._exit(0)
+            except RuntimeError:  # el hilo ya se borró
+                pass
+
+
+_qt_translator: QTranslator | None = None
+
+
+def install_qt_translation(code: str):
+    """Traduce los textos propios de Qt (p. ej. los botones Sí/No de los diálogos)."""
+    global _qt_translator
+    app = QApplication.instance()
+    if _qt_translator is not None:
+        app.removeTranslator(_qt_translator)
+        _qt_translator = None
+    if code != "en":
+        t = QTranslator(app)
+        if t.load(f"qtbase_{code}", QLibraryInfo.path(QLibraryInfo.TranslationsPath)):
+            app.installTranslator(t)
+            _qt_translator = t
 
 
 def main():
@@ -653,6 +721,9 @@ def main():
     app = QApplication(sys.argv)
     app.setApplicationName("Clone Hero Song Maker")
     app.setStyleSheet(STYLE.replace("CHECK_SVG", CHECK_SVG))
+    saved = QSettings("CloneHeroMakeSongs", "CloneHeroMakeSongs").value("lang", "")
+    i18n.set_language(saved or i18n.system_language())
+    install_qt_translation(i18n.get_language())
     if ICON.exists():
         app.setWindowIcon(QIcon(str(ICON)))
     w = MainWindow()

@@ -12,6 +12,8 @@ from pathlib import Path
 
 import numpy as np
 
+from .i18n import tr
+
 AUDIO_EXTS = {".mp3", ".wav", ".ogg", ".opus", ".flac", ".m4a", ".aac", ".wma", ".webm", ".mp4", ".mkv"}
 VIDEO_EXTS = {".mp4", ".webm", ".mkv", ".avi", ".mov", ".m4v", ".mpeg", ".mpg", ".ogv"}
 IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".bmp"}
@@ -30,7 +32,7 @@ def run_ffmpeg(args: list[str]) -> None:
     cmd = [ffmpeg_exe(), "-hide_banner", "-loglevel", "error", "-y", *args]
     proc = subprocess.run(cmd, capture_output=True, text=True, creationflags=_NO_WINDOW)
     if proc.returncode != 0:
-        raise RuntimeError(f"ffmpeg falló: {proc.stderr.strip()[-800:]}")
+        raise RuntimeError(tr("ffmpeg falló: {err}", err=proc.stderr.strip()[-800:]))
 
 
 def is_url(text: str) -> bool:
@@ -44,7 +46,7 @@ def decode_audio(path: str | Path, sr: int = 44100, mono: bool = False) -> np.nd
            "-vn", "-f", "f32le", "-acodec", "pcm_f32le", "-ac", str(channels), "-ar", str(sr), "-"]
     proc = subprocess.run(cmd, capture_output=True, creationflags=_NO_WINDOW)
     if proc.returncode != 0 or not proc.stdout:
-        raise RuntimeError(f"No se pudo leer el audio de {path}: {proc.stderr.decode(errors='ignore')[-500:]}")
+        raise RuntimeError(tr("No se pudo leer el audio de {path}: {err}", path=path, err=proc.stderr.decode(errors="ignore")[-500:]))
     data = np.frombuffer(proc.stdout, dtype=np.float32)
     return data.reshape(-1, channels).T.copy()
 
@@ -58,7 +60,7 @@ def write_ogg(audio: np.ndarray, sr: int, out_path: str | Path, quality: int = 6
            "-c:a", "libvorbis", "-q:a", str(quality), str(out_path)]
     proc = subprocess.run(cmd, input=audio.T.tobytes(), capture_output=True, creationflags=_NO_WINDOW)
     if proc.returncode != 0:
-        raise RuntimeError(f"No se pudo escribir {out_path}: {proc.stderr.decode(errors='ignore')[-500:]}")
+        raise RuntimeError(tr("No se pudo escribir {path}: {err}", path=out_path, err=proc.stderr.decode(errors="ignore")[-500:]))
 
 
 # ---------------------------------------------------------------- metadatos

@@ -11,6 +11,11 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from chartmaker.i18n import set_language, system_language, tr  # noqa: E402  (no importa PyTorch)
+
+set_language(system_language())
 
 GPU_PROBE = """
 import json, torch
@@ -48,7 +53,7 @@ def check_tools():
     print(f"   ffmpeg: {Path(imageio_ffmpeg.get_ffmpeg_exe()).name}")
     import deno
 
-    print(f"   deno (para YouTube): {Path(deno.find_deno_bin()).name}")
+    print(f"   {tr('deno (para YouTube)')}: {Path(deno.find_deno_bin()).name}")
 
 
 def install_cuda128() -> bool:
@@ -65,23 +70,24 @@ def install_cuda128() -> bool:
 def setup_gpu():
     info = gpu_info()
     if not info.get("cuda"):
-        print("   No se detecta GPU NVIDIA: el modo IA usará la CPU (más lento).")
+        print("   " + tr("No se detecta GPU NVIDIA: el modo IA usará la CPU (más lento)."))
         return
     if not info.get("supported"):
-        print(f"   Tu GPU {info['name']} ({info['arch']}) necesita PyTorch con CUDA 12.8. Instalándolo...")
+        print("   " + tr("Tu GPU {name} ({arch}) necesita PyTorch con CUDA 12.8. Instalándolo...",
+                         name=info["name"], arch=info["arch"]))
         if install_cuda128():
             info = gpu_info()
     if info.get("cuda") and info.get("supported"):
-        print(f"   GPU NVIDIA lista: {info['name']} (modo IA rápido)")
+        print("   " + tr("GPU NVIDIA lista: {name} (modo IA rápido)", name=info["name"]))
     else:
-        print("   La GPU no es compatible: el modo IA usará la CPU (más lento).")
+        print("   " + tr("La GPU no es compatible: el modo IA usará la CPU (más lento)."))
 
 
 def download_model():
-    print("   Descargando el modelo de IA (unos 80 MB)...")
+    print("   " + tr("Descargando el modelo de IA (unos 80 MB)..."))
     out = py("from demucs.pretrained import get_model; get_model('htdemucs_6s'); print('ok')")
     if "ok" not in out.stdout:
-        print("   AVISO: no se pudo descargar el modelo; se descargará al usar el modo IA por primera vez.")
+        print("   " + tr("AVISO: no se pudo descargar el modelo; se descargará al usar el modo IA por primera vez."))
         print(out.stderr[-400:])
 
 
@@ -101,14 +107,14 @@ $s.TargetPath = {_ps(pyw)}
 $s.Arguments = {_ps(f'"{ROOT / "app.py"}"')}
 $s.WorkingDirectory = {_ps(ROOT)}
 $s.IconLocation = {_ps(ROOT / "assets" / "icon.ico")}
-$s.Description = 'Crea canciones de Clone Hero'
+$s.Description = {_ps(tr('Crea canciones de Clone Hero'))}
 $s.Save()
 """
     r = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps])
     if r.returncode == 0:
-        print("   Acceso directo creado en el escritorio.")
+        print("   " + tr("Acceso directo creado en el escritorio."))
     else:
-        print("   No se pudo crear el acceso directo: usa «Abrir Clone Hero Song Maker.bat».")
+        print("   " + tr("No se pudo crear el acceso directo: usa «Clone Hero Song Maker.bat»."))
 
 
 if __name__ == "__main__":

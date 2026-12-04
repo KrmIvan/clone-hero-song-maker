@@ -1,5 +1,7 @@
 # Clone Hero Song Maker
 
+**[🇬🇧 English version](README.en.md)** · 🇪🇸 Español
+
 Crea canciones de **Clone Hero** listas para tocar a partir de un enlace de YouTube o de un archivo de audio (.mp3, .wav, .ogg, .flac, .m4a…).
 
 ## Instalación en Windows
@@ -7,9 +9,9 @@ Crea canciones de **Clone Hero** listas para tocar a partir de un enlace de YouT
 1. Descarga **[CloneHeroSongMaker-Windows.zip](https://github.com/KrmIvan/clone-hero-song-maker/releases/latest/download/CloneHeroSongMaker-Windows.zip)** (desde [Releases](https://github.com/KrmIvan/clone-hero-song-maker/releases)). También sirve **Code → Download ZIP**.
 2. Descomprímelo en una ruta corta, por ejemplo `C:\CloneHeroSongMaker`.
 3. Haz doble clic en **`instalar.bat`**. Instala todo lo necesario: uv, Python, Microsoft Visual C++, las librerías, ffmpeg, PyTorch con soporte para NVIDIA y el modelo de IA (unos 3 GB). Al terminar, crea un acceso directo en el escritorio.
-4. Abre **Clone Hero Song Maker** desde el escritorio (o con `Abrir Clone Hero Song Maker.bat`).
+4. Abre **Clone Hero Song Maker** desde el escritorio (o con `Clone Hero Song Maker.bat`).
 
-No hace falta instalar nada más a mano. Para actualizar (por ejemplo, si YouTube deja de descargar), vuelve a ejecutar `instalar.bat`.
+No hace falta instalar nada más a mano. La app y el instalador están en español e inglés: el idioma se elige solo según Windows y se puede cambiar con el selector 🌐 de la ventana. Para actualizar (por ejemplo, si YouTube deja de descargar), vuelve a ejecutar `instalar.bat`.
 
 - Si Windows muestra «Windows protegió tu PC» al abrir `instalar.bat`, pulsa **Más información → Ejecutar de todas formas** (pasa con cualquier `.bat` descargado).
 - El instalador detecta tu tarjeta NVIDIA. Si es muy nueva (por ejemplo, una RTX serie 50), instala automáticamente la versión de PyTorch con CUDA 12.8.
@@ -44,6 +46,8 @@ Cada canción es una carpeta `Artista - Título` con:
 | `album.png` | Portada de 512×512 |
 | `video.webm` / `background.jpg` | Fondo opcional (vídeo en VP8, el formato más compatible) |
 
+Los nombres de sección (Intro, Verso, Estribillo…) se escriben en el idioma de la app.
+
 ## Cómo sigue el ritmo
 
 1. **Pulso y tempo:** librosa estima los pulsos; después, una búsqueda fina de periodo y fase sobre la envolvente de ataques fija el BPM exacto. Si la canción no tiene tempo constante, se usa un mapa de tempo variable pulso a pulso.
@@ -61,8 +65,9 @@ uv sync
 ./run.sh
 ```
 
-Prueba de sincronía:
+Prueba de sincronía y comprobación de traducciones:
 
 ```bash
 .venv/bin/python tests/run_synth.py /tmp/prueba
+.venv/bin/python tests/check_i18n.py
 ```

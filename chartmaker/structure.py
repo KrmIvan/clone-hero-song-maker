@@ -9,6 +9,7 @@ import numpy as np
 
 from . import analysis as an
 from .chart import RES, Note
+from .i18n import tr
 
 BAR = 4 * RES
 
@@ -21,6 +22,7 @@ class Segment:
     name: str = ""
     energy: float = 0.0
     is_solo: bool = False
+    kind: str = ""  # nombre base en español (no depende del idioma)
 
 
 def _bar_times(grid: an.BeatGrid, n_bars: int) -> np.ndarray:
@@ -51,7 +53,7 @@ def find_segments(y_mix: np.ndarray, C: np.ndarray, grid: an.BeatGrid, song_dur:
         energy.append(float(rms[f0:f1].mean()))
         bars.append(b)
     if len(bars) < 8:
-        return [Segment(first_bar, end_bar, 0, "Canción", 1.0)]
+        return [Segment(first_bar, end_bar, 0, tr("Canción"), 1.0)]
     X = np.array(feats).T
     k = int(np.clip(round(song_dur / 20.0), 3, 14))
     k = min(k, len(bars) // 4)
@@ -94,7 +96,7 @@ def find_segments(y_mix: np.ndarray, C: np.ndarray, grid: an.BeatGrid, song_dur:
 
 def name_segments(segs: list[Segment]) -> None:
     if len(segs) == 1:
-        segs[0].name = segs[0].name or "Canción"
+        segs[0].name = segs[0].name or tr("Canción")
         return
     counts: dict[int, int] = {}
     for s in segs:
@@ -130,9 +132,10 @@ def name_segments(segs: list[Segment]) -> None:
     for s, b in zip(segs, base):
         if total[b] > 1:
             names[b] = names.get(b, 0) + 1
-            s.name = f"{b} {names[b]}"
+            s.name = f"{tr(b)} {names[b]}"
         else:
-            s.name = b
+            s.name = tr(b)
+        s.kind = b
 
 
 def mark_solos(segs: list[Segment], grid: an.BeatGrid, notes: list[Note],
@@ -205,7 +208,7 @@ def apply_star_power(notes: list[Note], ranges: list[tuple[int, int]]) -> list[t
 def preview_start(segs: list[Segment], grid: an.BeatGrid, y_mix: np.ndarray) -> float:
     """Inicio de la vista previa (s, línea temporal con silencio): primer estribillo o parte más intensa."""
     for s in segs:
-        if s.name.startswith("Estribillo"):
+        if s.kind == "Estribillo":
             return grid.tempo.time_at(s.start_bar * BAR)
     rms = librosa.feature.rms(y=y_mix, hop_length=an.HOP)[0]
     win = int(20 / an.FRAME_S)

@@ -1,7 +1,7 @@
 @echo off
 cd /d "%~dp0"
 if not exist ".venv\Scripts\pythonw.exe" (
-  echo Primero ejecuta instalar.bat
+  echo Primero ejecuta instalar.bat / Run install.bat first
   pause
   exit /b 1
 )
