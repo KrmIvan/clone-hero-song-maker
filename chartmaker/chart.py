@@ -82,14 +82,14 @@ class ChartMeta:
     album: str = ""
     year: str = ""
     genre: str = ""
-    charter: str = "CloneHeroMakeSongs"
+    charter: str = "Clone Hero Song Maker"
     music_stream: str = "song.ogg"
     preview_start: float = 0.0
     song_length_ms: int = 0
     difficulty: int = 3
     video_start_ms: int = 0
     has_video: bool = False
-    loading_phrase: str = "Chart generado automáticamente con CloneHeroMakeSongs"
+    loading_phrase: str = "Chart generado automáticamente con Clone Hero Song Maker"
 
 
 def _q(s: str) -> str:

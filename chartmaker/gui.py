@@ -1,4 +1,4 @@
-"""Interfaz gráfica (PySide6) de CloneHeroMakeSongs."""
+"""Interfaz gráfica (PySide6) de Clone Hero Song Maker."""
 
 from __future__ import annotations
 

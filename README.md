@@ -4,8 +4,8 @@ Crea canciones de **Clone Hero** listas para tocar a partir de un enlace de YouT
 
 ## Instalación en Windows
 
-1. Con tu sesión de GitHub iniciada (el repositorio es privado), abre la página **Releases** del repositorio y descarga `CloneHeroMakeSongs-Windows.zip`. También sirve **Code → Download ZIP**.
-2. Descomprímelo en una ruta corta, por ejemplo `C:\CloneHeroMakeSongs`.
+1. Descarga **[CloneHeroSongMaker-Windows.zip](https://github.com/KrmIvan/clone-hero-song-maker/releases/latest/download/CloneHeroSongMaker-Windows.zip)** (desde [Releases](https://github.com/KrmIvan/clone-hero-song-maker/releases)). También sirve **Code → Download ZIP**.
+2. Descomprímelo en una ruta corta, por ejemplo `C:\CloneHeroSongMaker`.
 3. Haz doble clic en **`instalar.bat`**. Instala todo lo necesario: uv, Python, Microsoft Visual C++, las librerías, ffmpeg, PyTorch con soporte para NVIDIA y el modelo de IA (unos 3 GB). Al terminar, crea un acceso directo en el escritorio.
 4. Abre **Clone Hero Song Maker** desde el escritorio (o con `Abrir Clone Hero Song Maker.bat`).
 
